@@ -265,7 +265,7 @@ export async function exportStandaloneHtml(
 
   if (!isAlreadyFile && typeof fetch === 'function') {
     try {
-      const resp = await fetch('/CoolWorks_Series_XF_Standalone.html', {
+      const resp = await fetch(`${import.meta.env.BASE_URL}CoolWorks_Series_XF_Standalone.html`, {
         cache: 'no-store',
       });
       if (resp.ok) {

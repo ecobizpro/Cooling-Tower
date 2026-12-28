@@ -8,7 +8,7 @@ const _embeddedWm =
 export const MST_WATERMARK_SRC =
   _embeddedWm && _embeddedWm.startsWith('data:image/')
     ? _embeddedWm
-    : '/assets/aistudio/Logo_MST_pastinempel_a9ae50c6.webp';
+    : `${import.meta.env.BASE_URL}assets/aistudio/Logo_MST_pastinempel_a9ae50c6.webp`;
 export const MST_WATERMARK_TEXT = 'MST Pasti Nempel · www.mediasarangtawon.com';
 
 interface WatermarkAsset {

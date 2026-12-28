@@ -1,0 +1,52 @@
+MIT License
+
+Copyright (c) 2026 Eko Sungkowo (https://www.facebook.com/eko.dzanuri)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+-------------------------------------------------------------------------------
+ENGINEERING & CHEMICAL DOSING DISCLAIMER
+
+All thermodynamic, CFD, FEA, acoustic, water chemistry (LSI/RSI), anti-microbial/
+biofilm, anti-scale dosing calculations, generated 2D CAD datasheets/drawings
+(Sheets 00–26), and exported reports (PDF, Office Suites, OpenDocument, HTML,
+and CSV) provided by this Software are for preliminary engineering estimation
+and educational purposes only. Actual system operation, fabrication, chemical
+dosing, biocide handling, and regulatory discharge compliance must be verified
+by a qualified water-treatment specialist or licensed professional engineer
+using site-specific laboratory analyses and local safety/environmental
+regulations.
+
+-------------------------------------------------------------------------------
+TRADEMARK & WATERMARK NOTICE
+
+The "MST Pasti Nempel" logo asset and brand attribution
+(www.mediasarangtawon.com) included in this project remain the property of
+their respective owner and are not relicensed under the MIT License for
+unrelated commercial branding or endorsement.
+
+-------------------------------------------------------------------------------
+THIRD-PARTY SOFTWARE
+
+This software (including its standalone offline HTML bundle, Series XF catalog
+and data modules, 27-sheet ISO A3 2D CAD PDF generator, full 9-tab PDF/Office/
+OpenDocument/HTML report exporters, and water-treatment calculators)
+incorporates open-source third-party libraries licensed under their own
+respective terms. See THIRD_PARTY_NOTICES.md for the complete list of packages,
+versions, and license texts.

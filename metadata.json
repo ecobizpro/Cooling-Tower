@@ -1,0 +1,6 @@
+{
+  "name": "CoolWorks CT-3500 · CAD & CFD",
+  "description": "3D CAD Cooling Tower assembly workbench with integrated Thermodynamic (Merkel), FEA structural, CFD airflow, acoustic noise simulation, interactive performance curves, LaTeX formulas, calculators, PDF report, and standalone offline HTML export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

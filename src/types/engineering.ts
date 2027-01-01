@@ -13,7 +13,12 @@ export type TabId =
   | 'water'
   | 'fundamentals'
   | 'manual'
-  | 'glossary';
+  | 'glossary'
+  | 'workflow'
+  | 'auditor'
+  | 'problem'
+  | 'solver'
+  | 'rps';
 
 export type ContourMode = 'cad' | 'cfd' | 'thermal' | 'fea' | 'acoustic';
 export type DisplayMode = 'shadedEdges' | 'shaded' | 'wireframe' | 'translucent';
@@ -330,3 +335,23 @@ export interface FormulaEntry {
   reference: string;
   liveValueFn?: (r: SimResults, p: SimParams) => string;
 }
+
+export interface DesignRevisionChange {
+  key: keyof SimParams;
+  labelId: string;
+  labelEn: string;
+  before: string;
+  after: string;
+}
+
+export interface DesignRevisionEntry {
+  id: string;
+  revCode: string;
+  timestamp: string;
+  modelId: string;
+  source: 'solver' | 'calculator' | 'manual';
+  summaryId: string;
+  summaryEn: string;
+  changes: DesignRevisionChange[];
+}
+

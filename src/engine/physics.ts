@@ -19,7 +19,7 @@ export const DEFAULT_PARAMS: SimParams = {
   fanDiameter: 2.0,
   fanBlades: 6,
   bladePitchDeg: 14.5,
-  fillType: 'film_pvc',
+  fillType: 'high_eff',
 
   waterFlowM3h: 195,
   tHot: 37.0,
@@ -29,7 +29,7 @@ export const DEFAULT_PARAMS: SimParams = {
   cyclesOfConc: 4.5,
   elevationM: 50,
 
-  vfdPercent: 100,
+  vfdPercent: 90,
   fanRatedRpm: 380,
   louverAngleDeg: 45,
   windSpeedMs: 25,
@@ -52,7 +52,7 @@ export const DEFAULT_PARAMS: SimParams = {
   makeupTdsPpm: 500,
   makeupPh: 7.8,
   useMolybdate: false,
-  useAcidControl: false,
+  useAcidControl: true,
   targetPhAcid: 7.4,
   biocideProgram: 'chlorine',
   copperPpm: 0.15,
@@ -69,7 +69,7 @@ export const SCENARIO_PRESETS: Record<ScenarioId, Partial<SimParams>> = {
     tColdTarget: 32.0,
     tDryBulb: 32.0,
     tWetBulb: 27.0,
-    vfdPercent: 100,
+    vfdPercent: 90,
     windSpeedMs: 25,
     bladePitchDeg: 14.5,
   },
@@ -754,11 +754,11 @@ export function runSimulation(params: SimParams): SimResults {
   const netFanAreaM2 = Math.max(1, fanArea - Math.PI * hubRadius * hubRadius);
   const estFanWeightN = bladeMassKg * params.fanBlades * 1.45 * 9.81;
   const fanAxialThrustKn = (fanTotalPressurePa * netFanAreaM2 + estFanWeightN) / 1000;
-  const stackHeightM = Math.max(2.6, params.fanDiameter * 0.72);
-  const venturiHeightM = Math.max(0.8, stackHeightM - 0.15 * params.fanDiameter - 0.65);
-  const mrlStackEffPct = Math.min(82, Math.max(55, (0.8 - 0.2 * (venturiHeightM / Math.max(1, params.fanDiameter))) * 100));
+  const stackHeightM = Math.max(0.95, params.fanDiameter * 0.72);
+  const venturiHeightM = Math.max(0.35, stackHeightM - 0.15 * params.fanDiameter - 0.25);
+  const mrlStackEffPct = Math.min(82, Math.max(55, (0.8 - 0.2 * (venturiHeightM / Math.max(0.8, params.fanDiameter))) * 100));
   const hudsonStackEffPct = 70.0;
-  const stackHeightRatio = stackHeightM / Math.max(1, params.fanDiameter);
+  const stackHeightRatio = stackHeightM / Math.max(0.8, params.fanDiameter);
 
   return {
     atmPressureKpa: pAtmKpa,

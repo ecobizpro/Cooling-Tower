@@ -36,14 +36,17 @@ function drawGaSheet00OnPdf(
   lang: Lang,
   params: SimParams,
   results: SimResults,
+  revOptions?: { revCode?: string; revStamp?: string },
 ) {
   const isId = lang === 'id';
+  const revCode = revOptions?.revCode ?? 'REV A';
+  const revStamp = revOptions?.revStamp ?? 'REV A · 3D SYNCED';
   const modelId = params.seriesModelId ?? 'XF-250';
   const cells = Math.max(1, Math.min(5, params.seriesCells ?? 1));
   const widthMm = Math.round(params.towerWidth * 1000);
   const lengthMm = Math.round(params.towerWidth * cells * 1000);
   const casingHeightMm = Math.round(params.towerHeight * 1000);
-  const totalHeightMm = Math.round((params.towerHeight + 2.6) * 1000);
+  const totalHeightMm = Math.round((params.towerHeight + Math.max(0.95, params.fanDiameter * 0.72)) * 1000);
   const stackDiaMm = Math.round(params.fanDiameter * 1000);
   const fillMm = Math.round(params.fillHeight * 1000);
   const fillFrac = Math.max(0.45, Math.min(0.9, (params.fillHeight / 1.8) * 0.72));
@@ -426,7 +429,7 @@ function drawGaSheet00OnPdf(
   doc.text('Crossflow Knockdown FRP Cooling Tower · Full Assembly & Specs', 22, 268);
   doc.setFont('courier', 'normal');
   doc.setFontSize(7.2);
-  doc.text(`REV A · 3D SYNCED · OP MASS ${results.totalOperatingMassTon.toFixed(1)} t`, 22, 276);
+  doc.text(`${revStamp} · OP MASS ${results.totalOperatingMassTon.toFixed(1)} t`, 22, 276);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(6.6);
@@ -449,7 +452,7 @@ function drawGaSheet00OnPdf(
   doc.setFontSize(10);
   doc.text('00 / 26 · A3', 343, 254);
   doc.setTextColor(3, 105, 161);
-  doc.text('REV A · GA', 343, 276);
+  doc.text(`${revCode} · GA`, 343, 276);
 }
 
 /** Draw a single ISO A3 Landscape Mechanical CAD sheet straight onto a jsPDF page */
@@ -639,11 +642,12 @@ export async function exportGaSheet00Pdf(
   lang: Lang,
   params: SimParams,
   results: SimResults,
+  revOptions?: { revCode?: string; revStamp?: string },
 ) {
   const asset = await ensureWatermarkAsset();
   const modelId = params.seriesModelId ?? 'XF-250';
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a3' });
-  drawGaSheet00OnPdf(doc, lang, params, results);
+  drawGaSheet00OnPdf(doc, lang, params, results, revOptions);
   stampWatermarkOnPdf(doc, { asset, isA3Sheet: true });
   doc.save(`CW-${modelId}-GA-001_Datasheet_Sheet00.pdf`);
 }
@@ -665,6 +669,7 @@ export async function exportAllPartSheetsPdfBook(
   params: SimParams,
   results: SimResults,
   onProgress?: (current: number, total: number) => void,
+  revOptions?: { revCode?: string; revStamp?: string },
 ) {
   const asset = await ensureWatermarkAsset();
   const modelId = params.seriesModelId ?? 'XF-250';
@@ -672,7 +677,7 @@ export async function exportAllPartSheetsPdfBook(
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a3' });
 
   // Page 1: Sheet 00 General Arrangement & Datasheet
-  drawGaSheet00OnPdf(doc, lang, params, results);
+  drawGaSheet00OnPdf(doc, lang, params, results, revOptions);
   stampWatermarkOnPdf(doc, { asset, isA3Sheet: true });
   onProgress?.(1, total);
 

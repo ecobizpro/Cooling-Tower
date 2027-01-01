@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
-import { Box, CheckCircle2, Compass, Droplets, Layers, Ruler, ShieldCheck, Sliders } from 'lucide-react';
-import type { Lang, SimParams } from '../types/engineering';
+import { Box, CheckCircle2, Compass, Droplets, FileText, Layers, RotateCcw, Ruler, ShieldCheck, Sliders } from 'lucide-react';
+import type { DesignRevisionEntry, Lang, SimParams } from '../types/engineering';
+import { computeParamDiffs, getBaselineParamsForModel } from '../utils/revisionTracker';
 import {
   SERIES_CLEARANCE_BANDS,
   SERIES_FEATURES_9,
@@ -17,12 +18,22 @@ import {
 interface SeriesCatalogViewProps {
   lang: Lang;
   params: SimParams;
+  revisionLog?: DesignRevisionEntry[];
   onLoadModelToCad: (modelId: string) => void;
+  onResetDesign?: () => void;
+  onOpenDrawing?: () => void;
 }
 
 type LecSubTab = 'specs' | 'foundation' | 'selection' | 'makeup';
 
-export function SeriesCatalogView({ lang, params, onLoadModelToCad }: SeriesCatalogViewProps) {
+export function SeriesCatalogView({
+  lang,
+  params,
+  revisionLog = [],
+  onLoadModelToCad,
+  onResetDesign,
+  onOpenDrawing,
+}: SeriesCatalogViewProps) {
   const isId = lang === 'id';
   const [subTab, setSubTab] = useState<LecSubTab>('specs');
   const [selectedId, setSelectedId] = useState<string>(params.seriesModelId ?? 'XF-250');
@@ -53,6 +64,16 @@ export function SeriesCatalogView({ lang, params, onLoadModelToCad }: SeriesCata
     () => evalSeriesMakeupWater(activeModel.nominalFlowLpm, mkHotC, mkColdC, mkCarryPct, mkBlowPct),
     [activeModel.nominalFlowLpm, mkHotC, mkColdC, mkCarryPct, mkBlowPct],
   );
+
+  const activeBaseline = useMemo(
+    () => getBaselineParamsForModel(params.seriesModelId),
+    [params.seriesModelId],
+  );
+  const baselineDiffs = useMemo(
+    () => computeParamDiffs(activeBaseline, params),
+    [activeBaseline, params],
+  );
+  const latestRevision = revisionLog.length > 0 ? revisionLog[revisionLog.length - 1] : null;
 
   const formatFlow = (lpm: number) => {
     if (flowUnit === 'm3h') return `${(lpm * 0.06).toFixed(1)}`;
@@ -148,6 +169,81 @@ export function SeriesCatalogView({ lang, params, onLoadModelToCad }: SeriesCata
             })}
           </div>
         </div>
+
+        {/* Live Revision Banner: Baseline Pabrikan vs Spek Revisi Aktif */}
+        {(baselineDiffs.length > 0 || latestRevision) && (
+          <div className="overflow-hidden rounded-xl border border-amber-300/80 bg-white shadow-xs">
+            <div className="flex flex-col justify-between gap-2 border-b border-amber-200/80 bg-amber-50/90 px-4 py-2.5 sm:flex-row sm:items-center">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-[11px] font-bold text-amber-900">
+                    {latestRevision ? latestRevision.revCode : 'MODIFIED'}
+                  </span>
+                  <span className="text-xs font-bold text-slate-900">
+                    {isId
+                      ? `Baseline Pabrikan (${params.seriesModelId ?? 'XF-250'}) vs Spek Revisi Aktif`
+                      : `Factory Baseline (${params.seriesModelId ?? 'XF-250'}) vs Active Revised Spec`}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-[11px] text-slate-600">
+                  {latestRevision
+                    ? isId
+                      ? `Diperbarui oleh ${latestRevision.source === 'solver' ? 'Recursive Solver' : 'Kalkulator'} · ${latestRevision.timestamp} UTC (${baselineDiffs.length} parameter berubah dari baseline)`
+                      : `Updated by ${latestRevision.source === 'solver' ? 'Recursive Solver' : 'Calculator'} · ${latestRevision.timestamp} UTC (${baselineDiffs.length} params differ from baseline)`
+                    : isId
+                      ? `${baselineDiffs.length} parameter simulasi berbeda dari preset katalog pabrikan.`
+                      : `${baselineDiffs.length} active parameters differ from the factory catalog preset.`}
+                </p>
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                {onOpenDrawing && (
+                  <button
+                    type="button"
+                    onClick={onOpenDrawing}
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-50"
+                  >
+                    <FileText className="h-3.5 w-3.5 text-sky-700" />
+                    {isId ? 'Gambar 2D' : '2D Drawing'}
+                  </button>
+                )}
+                {onResetDesign && (
+                  <button
+                    type="button"
+                    onClick={onResetDesign}
+                    className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    {isId ? 'Reset REV A' : 'Reset REV A'}
+                  </button>
+                )}
+              </div>
+            </div>
+            {baselineDiffs.length > 0 && (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[520px] border-collapse text-left text-[11px]">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                      <th className="px-4 py-1.5 font-semibold">{isId ? 'Parameter Spesifikasi' : 'Specification Parameter'}</th>
+                      <th className="px-3 py-1.5 text-right font-semibold">{isId ? 'Baseline (REV A)' : 'Baseline (REV A)'}</th>
+                      <th className="px-4 py-1.5 text-right font-semibold">{isId ? 'Spek Revisi Aktif' : 'Active Revised Spec'}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
+                    {baselineDiffs.map((diff) => (
+                      <tr key={diff.key} className="hover:bg-amber-50/40">
+                        <td className="px-4 py-1.5 font-sans font-medium text-slate-800">
+                          {isId ? diff.labelId : diff.labelEn}
+                        </td>
+                        <td className="px-3 py-1.5 text-right text-slate-500">{diff.before}</td>
+                        <td className="px-4 py-1.5 text-right font-bold text-amber-900">{diff.after}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* SUB-TAB 1: SPECIFICATIONS & DIMENSIONS */}
         {subTab === 'specs' && (

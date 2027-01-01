@@ -27,6 +27,8 @@ import {
   PanelRightClose,
   PanelRightOpen,
   RefreshCw,
+  Search,
+  Menu,
 } from 'lucide-react';
 import { DEFAULT_PARAMS, SCENARIO_PRESETS, runSimulation } from './engine/physics';
 import { getPartById } from './data/parts';
@@ -36,6 +38,7 @@ import type {
   CameraPreset,
   ContourMode,
   CutawayMode,
+  DesignRevisionEntry,
   DisplayMode,
   InspectorTab,
   Lang,
@@ -57,11 +60,32 @@ import { WaterBmpView } from './components/WaterBmpView';
 import { FundamentalsView } from './components/FundamentalsView';
 import { ManualView } from './components/ManualView';
 import { GlossaryView } from './components/GlossaryView';
+import { WorkflowBpmnView } from './components/WorkflowBpmnView';
+import { RecursiveAuditorView } from './components/RecursiveAuditorView';
+import { RecursiveProblemView } from './components/RecursiveProblemView';
+import { RecursiveSolverView } from './components/RecursiveSolverView';
+import { RecursiveProblemSolverView } from './components/RecursiveProblemSolverView';
 import { SeriesCatalogView } from './components/SeriesCatalogView';
+import { QuickNavModal } from './components/QuickNavModal';
+import {
+  ALL_NAV_TABS,
+  NAV_GROUPS,
+  getGroupForTab,
+  type NavGroupId,
+} from './data/navConfig';
 import { generatePdfReport } from './utils/pdfReport';
 import { exportStandaloneHtml } from './utils/exportStandaloneHtml';
 import { exportOfficeSuite, type OfficeExportFormat } from './utils/exportOfficeSuite';
 import { applyWatermarkToDataUrl, preloadWatermark } from './utils/watermark';
+import {
+  clearDesignStorage,
+  computeParamDiffs,
+  getNextRevCode,
+  loadStoredParams,
+  loadStoredRevisions,
+  saveStoredParams,
+  saveStoredRevisions,
+} from './utils/revisionTracker';
 
 const OFFICE_FORMATS: { fmt: OfficeExportFormat; label: string; ext: string; group: string }[] = [
   { fmt: 'docx', label: 'Word Document', ext: '.docx', group: 'MS Office' },
@@ -71,22 +95,6 @@ const OFFICE_FORMATS: { fmt: OfficeExportFormat; label: string; ext: string; gro
   { fmt: 'ods', label: 'OpenDocument Sheet', ext: '.ods', group: 'OpenData / ODF' },
   { fmt: 'odp', label: 'OpenDocument Slides', ext: '.odp', group: 'OpenData / ODF' },
   { fmt: 'csv', label: 'CSV Data Table', ext: '.csv', group: 'OpenData / ODF' },
-];
-
-const NAV_TABS: TabId[] = [
-  'cad',
-  'catalog',
-  'drawing',
-  'thermo',
-  'fea',
-  'cfd',
-  'noise',
-  'curves',
-  'formulas',
-  'water',
-  'fundamentals',
-  'manual',
-  'glossary',
 ];
 
 interface StandaloneBoot {
@@ -105,10 +113,19 @@ export default function App() {
   const boot = useMemo(() => readStandaloneBoot(), []);
   const [lang, setLang] = useState<Lang>(boot.lang === 'en' ? 'en' : 'id');
   const [activeTab, setActiveTab] = useState<TabId>(
-    boot.activeTab && NAV_TABS.includes(boot.activeTab) ? boot.activeTab : 'cad',
+    boot.activeTab && ALL_NAV_TABS.includes(boot.activeTab) ? boot.activeTab : 'cad',
   );
-  const [params, setParams] = useState<SimParams>(() =>
-    boot.params ? { ...DEFAULT_PARAMS, ...boot.params } : DEFAULT_PARAMS,
+  const [lastTabByGroup, setLastTabByGroup] = useState<Partial<Record<NavGroupId, TabId>>>({});
+  const [params, setParams] = useState<SimParams>(() => {
+    const stored = loadStoredParams();
+    return {
+      ...DEFAULT_PARAMS,
+      ...(stored ?? {}),
+      ...(boot.params ?? {}),
+    };
+  });
+  const [revisionLog, setRevisionLog] = useState<DesignRevisionEntry[]>(() =>
+    loadStoredRevisions(),
   );
   const [activeScenario, setActiveScenario] = useState<ScenarioId>('standard');
 
@@ -146,13 +163,22 @@ export default function App() {
     }
   }, [viewportDark]);
 
+  useEffect(() => {
+    saveStoredParams(params);
+  }, [params]);
+
+  useEffect(() => {
+    saveStoredRevisions(revisionLog);
+  }, [revisionLog]);
+
   // Responsive mobile & desktop drawer/panel states
   const [mobileTreeOpen, setMobileTreeOpen] = useState(false);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [desktopTreeOpen, setDesktopTreeOpen] = useState(true);
   const [desktopInspectorOpen, setDesktopInspectorOpen] = useState(true);
-  const [officeMenu, setOfficeMenu] = useState<{ top: number; left: number } | null>(null);
+  const [exportMenu, setExportMenu] = useState<{ top: number; left: number } | null>(null);
+  const [quickNavOpen, setQuickNavOpen] = useState(false);
   const [exportingFmt, setExportingFmt] = useState<string | null>(null);
 
   useEffect(() => {
@@ -161,13 +187,20 @@ export default function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setExportMenu(null);
+        setQuickNavOpen((v) => !v);
+        return;
+      }
       if (e.key === 'Escape') {
         setMobileTreeOpen(false);
         setMobileInspectorOpen(false);
-        setOfficeMenu(null);
+        setExportMenu(null);
+        setQuickNavOpen(false);
       }
     };
-    const closeMenu = () => setOfficeMenu(null);
+    const closeMenu = () => setExportMenu(null);
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('resize', closeMenu);
     return () => {
@@ -203,13 +236,25 @@ export default function App() {
     return lastRawSnapshotRef.current;
   };
 
+  const activeGroup = useMemo(() => getGroupForTab(activeTab), [activeTab]);
+
   const handleSelectTab = (t: TabId) => {
     if (activeTab === 'cad' && t !== 'cad') {
       const snap = viewportRef.current?.captureSnapshot(false);
       if (snap) lastRawSnapshotRef.current = snap;
     }
-    setOfficeMenu(null);
+    const grp = getGroupForTab(t);
+    setLastTabByGroup((prev) => ({ ...prev, [grp.id]: t }));
+    setExportMenu(null);
     setActiveTab(t);
+  };
+
+  const handleSelectGroup = (groupId: NavGroupId) => {
+    const group = NAV_GROUPS.find((g) => g.id === groupId);
+    if (!group) return;
+    if (activeGroup.id === groupId) return;
+    const target = lastTabByGroup[groupId] ?? group.defaultTab;
+    handleSelectTab(target);
   };
 
   const flashToast = (msg: string) => {
@@ -221,9 +266,70 @@ export default function App() {
     setParams((prev) => ({ ...prev, [key]: val }));
   };
 
-  const applyParamsPatch = (patch: Partial<SimParams>) => {
+  const applyParamsPatch = (
+    patch: Partial<SimParams>,
+    source: 'solver' | 'calculator' = 'calculator',
+  ) => {
+    const keys = Object.keys(patch) as (keyof SimParams)[];
+    const nextParams: SimParams = { ...params, ...patch };
+    const changes = computeParamDiffs(params, nextParams, keys);
+    if (changes.length === 0) {
+      flashToast(
+        lang === 'id'
+          ? 'Tidak ada perubahan parameter untuk diterapkan'
+          : 'No parameter changes to apply',
+      );
+      return;
+    }
+
+    const revCode = getNextRevCode(revisionLog.length);
+    const now = new Date();
+    const stamp = now.toISOString().replace('T', ' ').slice(0, 16);
+    const entry: DesignRevisionEntry = {
+      id: `rev-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      revCode,
+      timestamp: stamp,
+      modelId: nextParams.seriesModelId ?? 'XF-250',
+      source,
+      summaryId:
+        source === 'solver'
+          ? `Optimasi Recursive Solver (${changes.length} parameter)`
+          : `Kalkulator Rumus (${changes.length} parameter)`,
+      summaryEn:
+        source === 'solver'
+          ? `Recursive Solver optimization (${changes.length} params)`
+          : `Formula Calculator patch (${changes.length} params)`,
+      changes,
+    };
+
+    setParams(nextParams);
+    setRevisionLog((prev) => [...prev, entry]);
+    flashToast(
+      lang === 'id'
+        ? `${revCode} diterapkan & disinkronkan ke Katalog, CAD 3D & Gambar 2D`
+        : `${revCode} applied & synced to Catalog, 3D CAD & 2D Drawings`,
+    );
+  };
+
+  const handleResetDesign = () => {
+    clearDesignStorage();
+    setParams(DEFAULT_PARAMS);
+    setRevisionLog([]);
+    setActiveScenario('standard');
+    flashToast(
+      lang === 'id'
+        ? 'Desain & riwayat revisi direset ke baseline REV A'
+        : 'Design & revision log reset to baseline REV A',
+    );
+  };
+
+  const handleLoadProblemCase = (patch: Partial<SimParams>, caseLabel: string) => {
     setParams((prev) => ({ ...prev, ...patch }));
-    flashToast(lang === 'id' ? 'Parameter kalkulator diterapkan ke simulasi' : 'Calculator values applied to simulation');
+    flashToast(
+      lang === 'id'
+        ? `Kasus uji "${caseLabel}" dimuat ke Recursive Problem Solver`
+        : `Test case "${caseLabel}" loaded into Recursive Problem Solver`,
+    );
   };
 
   const handleLoadSeriesModel = (modelId: string) => {
@@ -307,19 +413,19 @@ export default function App() {
     );
   };
 
-  const toggleOfficeMenu = (e: React.MouseEvent<HTMLButtonElement>) => {
-    if (officeMenu) {
-      setOfficeMenu(null);
+  const toggleExportMenu = (e: React.MouseEvent<HTMLButtonElement>) => {
+    if (exportMenu) {
+      setExportMenu(null);
       return;
     }
     const rect = e.currentTarget.getBoundingClientRect();
-    const menuW = 224;
-    const left = Math.max(8, Math.min(rect.left, window.innerWidth - menuW - 8));
-    setOfficeMenu({ top: rect.bottom + 6, left });
+    const menuW = 248;
+    const left = Math.max(8, Math.min(rect.right - menuW, window.innerWidth - menuW - 8));
+    setExportMenu({ top: rect.bottom + 6, left });
   };
 
   const handleOfficeExport = async (fmt: OfficeExportFormat) => {
-    setOfficeMenu(null);
+    setExportMenu(null);
     setExportingFmt(fmt);
     try {
       const snap = getBestRawSnapshot();
@@ -336,35 +442,63 @@ export default function App() {
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-slate-50 text-slate-900">
-      {/* Top Header Bar: 2 clean rows on mobile, single crisp CAD row on desktop */}
+      {/* Top Header Bar: 3-zone clean contract on Desktop + crisp compact bar on Mobile */}
       <header className="no-print shrink-0 border-b border-slate-200 bg-white">
-        <div className="flex h-11 items-center justify-between gap-2 px-3 md:h-12 md:gap-4 md:px-4">
-          <div className="flex min-w-0 items-center gap-4">
-            <span className="whitespace-nowrap shrink-0 text-sm font-bold tracking-tight text-slate-900">
-              {dict.appName}
-            </span>
-            {/* Desktop inline tabs */}
-            <nav className="no-scrollbar hidden items-center gap-1 overflow-x-auto md:flex">
-              {NAV_TABS.map((t) => (
+        {/* Row 1: Wordmark — 5 Primary Group Tabs (desktop) — Quick Search / Lang / Run */}
+        <div className="flex h-12 items-center justify-between gap-3 px-3 md:gap-6 md:px-4">
+          {/* Zone 1: Single-line Brand Wordmark */}
+          <button
+            type="button"
+            onClick={() => handleSelectTab('cad')}
+            className="shrink-0 whitespace-nowrap text-sm font-bold tracking-tight text-slate-900 hover:text-sky-700 transition-colors"
+          >
+            {dict.appName}
+          </button>
+
+          {/* Zone 2: 5 Primary Group Tabs (zero horizontal scroll on desktop!) */}
+          <nav
+            aria-label={lang === 'id' ? 'Navigasi Utama' : 'Primary Navigation'}
+            className="hidden items-center gap-1 lg:flex"
+          >
+            {NAV_GROUPS.map((group) => {
+              const Icon = group.icon;
+              const active = activeGroup.id === group.id;
+              return (
                 <button
-                  key={t}
+                  key={group.id}
                   type="button"
-                  onClick={() => handleSelectTab(t)}
-                  className={`whitespace-nowrap shrink-0 border-b-2 px-2 py-2.5 text-xs font-medium transition-colors ${
-                    activeTab === t
-                      ? 'border-slate-900 text-slate-900'
-                      : 'border-transparent text-slate-500 hover:text-slate-900'
+                  onClick={() => handleSelectGroup(group.id)}
+                  className={`relative inline-flex h-12 shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 text-xs font-semibold transition-colors ${
+                    active
+                      ? 'border-sky-700 text-slate-950'
+                      : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-900'
                   }`}
                 >
-                  {dict.tabs[t]}
+                  <Icon className={`h-3.5 w-3.5 ${active ? 'text-sky-700' : 'text-slate-400'}`} />
+                  <span>{lang === 'id' ? group.shortLabelId : group.shortLabelEn}</span>
                 </button>
-              ))}
-            </nav>
-          </div>
+              );
+            })}
+          </nav>
 
-          <div className="flex shrink-0 items-center gap-2">
-            {/* ID | EN Switcher */}
-            <div className="flex items-center rounded-md border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-semibold">
+          {/* Zone 3: Quick Search/Menu + Lang (desktop) + Primary Action */}
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              onClick={() => setQuickNavOpen(true)}
+              className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md border border-slate-200 bg-slate-50 px-2.5 text-xs font-medium text-slate-600 transition-colors hover:border-slate-300 hover:bg-white hover:text-slate-900"
+              aria-label={lang === 'id' ? 'Cari modul & menu cepat' : 'Search modules & quick menu'}
+            >
+              <Search className="h-3.5 w-3.5 hidden sm:block text-slate-400" />
+              <Menu className="h-4 w-4 sm:hidden text-slate-700" />
+              <span className="hidden md:inline">{lang === 'id' ? 'Cari...' : 'Search...'}</span>
+              <kbd className="hidden rounded border border-slate-200 bg-white px-1 font-mono text-[10px] text-slate-400 xl:inline">
+                ⌘K
+              </kbd>
+            </button>
+
+            {/* ID | EN Switcher (visible on sm+, also inside mobile QuickNav sheet) */}
+            <div className="hidden items-center rounded-md border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-semibold sm:flex">
               <button
                 type="button"
                 onClick={() => setLang('id')}
@@ -384,10 +518,11 @@ export default function App() {
                 EN
               </button>
             </div>
+
             <button
               type="button"
               onClick={handleRunSolve}
-              className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-md bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-slate-800 sm:px-3"
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-slate-900 px-2.5 text-xs font-semibold text-white transition-colors hover:bg-slate-800 sm:px-3"
               aria-label={dict.runSolve}
             >
               <RefreshCw className={`h-3.5 w-3.5 ${isSolving ? 'animate-spin' : ''}`} />
@@ -396,56 +531,86 @@ export default function App() {
           </div>
         </div>
 
-        {/* Mobile full-width scrollable tab row */}
-        <nav className="no-scrollbar flex items-center gap-1 overflow-x-auto border-t border-slate-100 px-2 md:hidden">
-          {NAV_TABS.map((t) => (
-            <button
-              key={t}
-              type="button"
-              onClick={() => handleSelectTab(t)}
-              className={`whitespace-nowrap shrink-0 border-b-2 px-2.5 py-2 text-xs font-medium transition-colors ${
-                activeTab === t
-                  ? 'border-slate-900 text-slate-900 font-semibold'
-                  : 'border-transparent text-slate-500 hover:text-slate-900'
-              }`}
-            >
-              {dict.tabs[t]}
-            </button>
-          ))}
-        </nav>
+        {/* Row 2: Contextual Sub-Tab Strip (always concise: only 2–5 sub-tabs) + Unified Export Button */}
+        <div className="flex items-center justify-between gap-2 border-t border-slate-100 bg-slate-50/75 px-2.5 py-1.5 sm:px-4">
+          <nav
+            aria-label={lang === 'id' ? activeGroup.labelId : activeGroup.labelEn}
+            className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
+          >
+            <span className="mr-1.5 hidden shrink-0 text-[11px] font-medium text-slate-400 md:inline">
+              {lang === 'id' ? activeGroup.labelId : activeGroup.labelEn}
+            </span>
+            {activeGroup.tabs.map((tab) => {
+              const SubIcon = tab.icon;
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => handleSelectTab(tab.id)}
+                  className={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-semibold transition-colors sm:min-h-[30px] ${
+                    isActive
+                      ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-200/90'
+                      : 'text-slate-600 hover:bg-white/70 hover:text-slate-900'
+                  }`}
+                >
+                  <SubIcon className={`h-3.5 w-3.5 shrink-0 ${isActive ? 'text-sky-700' : 'text-slate-400'}`} />
+                  <span className="sm:hidden">{lang === 'id' ? tab.shortLabelId : tab.shortLabelEn}</span>
+                  <span className="hidden sm:inline">{lang === 'id' ? tab.labelId : tab.labelEn}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Single Unified Export Trigger (accessible from EVERY tab!) */}
+          <button
+            type="button"
+            onClick={toggleExportMenu}
+            aria-expanded={Boolean(exportMenu)}
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 shadow-2xs transition-colors hover:bg-slate-50 sm:h-7"
+          >
+            <Download className="h-3.5 w-3.5 text-sky-700" />
+            <span>{exportingFmt ? `.${exportingFmt}...` : lang === 'id' ? 'Ekspor' : 'Export'}</span>
+            <ChevronDown className="h-3 w-3 text-slate-400" />
+          </button>
+        </div>
       </header>
 
-      {/* Secondary CAD Ribbon Toolbar (visible on CAD tab) */}
+      {/* Secondary CAD Ribbon Toolbar (visible only on CAD tab) */}
       {activeTab === 'cad' && (
         <div className="no-print shrink-0 border-b border-slate-200 bg-white px-2.5 py-1.5 sm:px-3">
-          {/* Compact Mobile Quick Strip */}
-          <div className="flex items-center gap-1.5 text-[11px] md:hidden">
+          {/* Compact Mobile Quick Strip (CAD drawers + quick tools) */}
+          <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto text-[11px] lg:hidden">
+            <button
+              type="button"
+              onClick={() => setMobileTreeOpen(true)}
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-slate-200 bg-slate-50 px-2 py-1.5 font-semibold text-slate-800"
+            >
+              <PanelLeftOpen className="h-3.5 w-3.5" />
+              <span>{dict.componentsBtn}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileInspectorOpen(true)}
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-slate-200 bg-slate-50 px-2 py-1.5 font-semibold text-slate-800"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span>{dict.parametersBtn}</span>
+            </button>
             <select
               value={activeScenario}
               onChange={(e) => selectScenario(e.target.value as ScenarioId)}
               aria-label={dict.scenarioLabel}
-              className="min-w-0 flex-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] font-medium text-slate-800 focus:border-sky-500 focus:outline-none"
+              className="min-w-[100px] shrink-0 rounded-md border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] font-medium text-slate-800 focus:border-sky-500 focus:outline-none"
             >
               {(['standard', 'peak', 'summer', 'eco', 'fanTrip'] as ScenarioId[]).map((sc) => (
                 <option key={sc} value={sc}>{dict.scenarios[sc]}</option>
               ))}
             </select>
-            <select
-              value={contourMode}
-              onChange={(e) => setContourMode(e.target.value as ContourMode)}
-              aria-label="Contour mode"
-              className="min-w-0 flex-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] font-medium text-slate-800 focus:border-sky-500 focus:outline-none"
-            >
-              <option value="cad">{dict.contours.cad}</option>
-              <option value="cfd">{dict.contours.cfd}</option>
-              <option value="thermal">{dict.contours.thermal}</option>
-              <option value="fea">{dict.contours.fea}</option>
-              <option value="acoustic">{dict.contours.acoustic}</option>
-            </select>
             <button
               type="button"
               onClick={() => setMobileToolsOpen((v) => !v)}
-              className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2.5 py-1.5 font-semibold transition-colors ${
+              className={`ml-auto inline-flex shrink-0 items-center gap-1 rounded-md border px-2.5 py-1.5 font-semibold transition-colors ${
                 mobileToolsOpen
                   ? 'border-slate-900 bg-slate-900 text-white'
                   : 'border-slate-200 bg-white text-slate-700'
@@ -639,35 +804,6 @@ export default function App() {
               {dict.snapshot}
             </button>
 
-            <button
-              type="button"
-              onClick={handlePdfExport}
-              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-amber-300 bg-amber-50 px-2 py-1 font-medium text-amber-900 hover:bg-amber-100"
-            >
-              <FileText className="h-3.5 w-3.5" />
-              {dict.pdfReport}
-            </button>
-
-            <button
-              type="button"
-              onClick={handleOfflineHtmlExport}
-              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-sky-300 bg-sky-50 px-2 py-1 font-medium text-sky-900 hover:bg-sky-100"
-            >
-              <Download className="h-3.5 w-3.5" />
-              {dict.exportHtml}
-            </button>
-
-            <button
-              type="button"
-              onClick={toggleOfficeMenu}
-              aria-expanded={Boolean(officeMenu)}
-              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-emerald-300 bg-emerald-50 px-2 py-1 font-medium text-emerald-900 hover:bg-emerald-100"
-            >
-              <FileSpreadsheet className="h-3.5 w-3.5" />
-              <span>{exportingFmt ? `.${exportingFmt}...` : lang === 'id' ? 'Office / ODF' : 'Office / ODF'}</span>
-              <ChevronDown className="h-3 w-3" />
-            </button>
-
             {/* Desktop Panel Collapse Toggles */}
             <div className="ml-auto hidden shrink-0 items-center gap-1 lg:flex">
               <button
@@ -816,46 +952,15 @@ export default function App() {
           </>
         ) : (
           <div className="flex h-full w-full flex-col overflow-hidden">
-            {/* Compact export strip on analysis pages */}
-            <div className="no-print flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-1.5 text-[11px] sm:justify-end sm:px-4">
-              <span className="font-mono text-[10.5px] font-medium text-slate-500 sm:hidden">
-                Q {(results.heatDutyKw / 1000).toFixed(2)} MW · A {results.approachC.toFixed(1)}°C
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handlePdfExport}
-                  className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1.5 font-medium text-amber-900 hover:bg-amber-100 sm:py-1"
-                >
-                  <FileText className="h-3.5 w-3.5" />
-                  {dict.pdfReport}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleOfflineHtmlExport}
-                  className="inline-flex items-center gap-1 rounded-md border border-sky-300 bg-sky-50 px-2.5 py-1.5 font-medium text-sky-900 hover:bg-sky-100 sm:py-1"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  {dict.exportHtml}
-                </button>
-                <button
-                  type="button"
-                  onClick={toggleOfficeMenu}
-                  aria-expanded={Boolean(officeMenu)}
-                  className="inline-flex items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 font-medium text-emerald-900 hover:bg-emerald-100 sm:py-1"
-                >
-                  <FileSpreadsheet className="h-3.5 w-3.5" />
-                  <span>{exportingFmt ? `.${exportingFmt}...` : 'Office / ODF'}</span>
-                  <ChevronDown className="h-3 w-3" />
-                </button>
-              </div>
-            </div>
             <div className="min-h-0 flex-1 overflow-hidden">
               {activeTab === 'catalog' && (
                 <SeriesCatalogView
                   lang={lang}
                   params={params}
+                  revisionLog={revisionLog}
                   onLoadModelToCad={handleLoadSeriesModel}
+                  onResetDesign={handleResetDesign}
+                  onOpenDrawing={() => handleSelectTab('drawing')}
                 />
               )}
               {activeTab === 'drawing' && (
@@ -864,6 +969,8 @@ export default function App() {
                   params={params}
                   results={results}
                   initialPartId={drawingTargetPart}
+                  revisionLog={revisionLog}
+                  onResetDesign={handleResetDesign}
                 />
               )}
               {activeTab === 'thermo' && <ThermoView lang={lang} params={params} results={results} onUpdateParam={updateParam} />}
@@ -871,66 +978,99 @@ export default function App() {
               {activeTab === 'cfd' && <CfdView lang={lang} params={params} results={results} onUpdateParam={updateParam} />}
               {activeTab === 'noise' && <NoiseView lang={lang} params={params} results={results} onUpdateParam={updateParam} />}
               {activeTab === 'curves' && <CurvesView lang={lang} params={params} results={results} />}
-              {activeTab === 'formulas' && <FormulasView lang={lang} params={params} results={results} onApplyParams={applyParamsPatch} />}
+              {activeTab === 'formulas' && (
+                <FormulasView
+                  lang={lang}
+                  params={params}
+                  results={results}
+                  onApplyParams={(patch) => applyParamsPatch(patch, 'calculator')}
+                />
+              )}
               {activeTab === 'water' && <WaterBmpView lang={lang} params={params} results={results} onUpdateParam={updateParam} />}
               {activeTab === 'fundamentals' && <FundamentalsView lang={lang} params={params} results={results} />}
-              {activeTab === 'manual' && <ManualView lang={lang} />}
+              {activeTab === 'manual' && (
+                <ManualView
+                  lang={lang}
+                  params={params}
+                  results={results}
+                  revisionLog={revisionLog}
+                  onJumpTab={handleSelectTab}
+                />
+              )}
               {activeTab === 'glossary' && <GlossaryView lang={lang} />}
+              {activeTab === 'workflow' && <WorkflowBpmnView lang={lang} params={params} results={results} />}
+              {activeTab === 'auditor' && (
+                <RecursiveAuditorView
+                  lang={lang}
+                  params={params}
+                  results={results}
+                  onJumpTab={handleSelectTab}
+                />
+              )}
+              {activeTab === 'problem' && (
+                <RecursiveProblemView
+                  lang={lang}
+                  params={params}
+                  results={results}
+                  onJumpTab={handleSelectTab}
+                />
+              )}
+              {activeTab === 'solver' && (
+                <RecursiveSolverView
+                  lang={lang}
+                  params={params}
+                  onApplyParams={(patch) => applyParamsPatch(patch, 'solver')}
+                  onJumpTab={handleSelectTab}
+                />
+              )}
+              {activeTab === 'rps' && (
+                <RecursiveProblemSolverView
+                  lang={lang}
+                  params={params}
+                  results={results}
+                  revisionLog={revisionLog}
+                  onApplyParams={(patch) => applyParamsPatch(patch, 'solver')}
+                  onLoadProblemCase={handleLoadProblemCase}
+                  onResetDesign={handleResetDesign}
+                  onJumpTab={handleSelectTab}
+                />
+              )}
             </div>
           </div>
         )}
       </div>
 
-      {/* Mobile Quick-Action Bottom Dock on CAD tab (one-thumb drawer & flow access) */}
-      {activeTab === 'cad' && (
-        <nav className="no-print safe-pb grid shrink-0 grid-cols-5 border-t border-slate-200 bg-white lg:hidden">
-          <button
-            type="button"
-            onClick={() => setMobileTreeOpen(true)}
-            className="flex flex-col items-center justify-center gap-0.5 py-2 text-[10.5px] font-medium text-slate-700 active:bg-slate-100"
-          >
-            <PanelLeftOpen className="h-4 w-4 text-slate-700" />
-            <span className="truncate">{dict.componentsBtn}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setMobileInspectorOpen(true)}
-            className="flex flex-col items-center justify-center gap-0.5 py-2 text-[10.5px] font-medium text-slate-700 active:bg-slate-100"
-          >
-            <SlidersHorizontal className="h-4 w-4 text-slate-700" />
-            <span className="truncate">{dict.parametersBtn}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowStreamlines((v) => !v)}
-            className={`flex flex-col items-center justify-center gap-0.5 py-2 text-[10.5px] font-medium active:bg-slate-100 ${
-              showStreamlines ? 'text-sky-700 font-semibold' : 'text-slate-500'
-            }`}
-          >
-            <Wind className="h-4 w-4" />
-            <span className="truncate">{lang === 'id' ? 'Aliran' : 'Flow'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setPaused((v) => !v)}
-            className="flex flex-col items-center justify-center gap-0.5 py-2 text-[10.5px] font-medium text-slate-700 active:bg-slate-100"
-          >
-            {paused ? <Play className="h-4 w-4 text-emerald-700" /> : <Pause className="h-4 w-4 text-slate-700" />}
-            <span className="truncate">{paused ? (lang === 'id' ? 'Putar' : 'Play') : (lang === 'id' ? 'Jeda' : 'Pause')}</span>
-          </button>
-          <button
-            type="button"
-            onClick={handlePdfExport}
-            className="flex flex-col items-center justify-center gap-0.5 py-2 text-[10.5px] font-medium text-amber-800 active:bg-amber-50"
-          >
-            <FileText className="h-4 w-4" />
-            <span className="truncate">PDF</span>
-          </button>
-        </nav>
-      )}
+      {/* Unified 5-Column Mobile Bottom Navigation Bar (one-thumb access on ALL tabs!) */}
+      <nav
+        aria-label={lang === 'id' ? 'Navigasi Bawah Mobile' : 'Mobile Bottom Navigation'}
+        className="no-print safe-pb grid shrink-0 grid-cols-5 border-t border-slate-200 bg-white lg:hidden"
+      >
+        {NAV_GROUPS.map((group) => {
+          const Icon = group.icon;
+          const active = activeGroup.id === group.id;
+          return (
+            <button
+              key={group.id}
+              type="button"
+              onClick={() => handleSelectGroup(group.id)}
+              className={`relative flex min-h-[54px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[10.5px] transition-colors active:bg-slate-100 ${
+                active ? 'font-bold text-sky-700' : 'font-medium text-slate-500'
+              }`}
+            >
+              {active && (
+                <span className="absolute top-0 left-3 right-3 h-0.5 rounded-full bg-sky-700" />
+              )}
+              <Icon className={`h-4.5 w-4.5 ${active ? 'text-sky-700' : 'text-slate-500'}`} />
+              <span className="max-w-full truncate">
+                {lang === 'id' ? group.shortLabelId : group.shortLabelEn}
+              </span>
+            </button>
+          );
+        })}
+      </nav>
 
-      {/* Bottom Engineering Status Bar (desktop always; mobile only on analysis tabs) */}
-      <footer className={`no-print safe-pb shrink-0 items-center justify-between gap-4 border-t border-slate-200 bg-white px-3 text-[11px] tabular-nums text-slate-600 ${activeTab === 'cad' ? 'hidden h-7 lg:flex' : 'flex min-h-7 py-1 lg:h-7 lg:py-0'}`}>
+      {/* Bottom Engineering Status Bar (desktop) */}
+      <footer className="no-print hidden h-7 shrink-0 items-center justify-between gap-4 border-t border-slate-200 bg-white px-3 text-[11px] tabular-nums text-slate-600 lg:flex">
         <div className="flex min-w-0 items-center gap-1.5 truncate">
           <Layers className="h-3 w-3 shrink-0 text-slate-400" />
           <span className="truncate font-medium text-slate-800">
@@ -951,22 +1091,66 @@ export default function App() {
         </div>
       </footer>
 
-      {/* Fixed Office / OpenDocument Export Menu (never clipped by ribbon scroll) */}
-      {officeMenu && (
+      {/* Unified Export Popover Menu (PDF, Offline HTML, Snapshot PNG, Office / ODF) */}
+      {exportMenu && (
         <>
           <button
             type="button"
             aria-label="Close export menu"
             className="fixed inset-0 z-40 cursor-default bg-transparent"
-            onClick={() => setOfficeMenu(null)}
+            onClick={() => setExportMenu(null)}
           />
           <div
-            className="fixed z-50 w-56 rounded-lg border border-slate-200 bg-white p-1.5 shadow-xl"
-            style={{ top: officeMenu.top, left: officeMenu.left }}
+            className="fixed z-50 w-60 rounded-lg border border-slate-200 bg-white p-1.5 shadow-xl"
+            style={{ top: exportMenu.top, left: exportMenu.left }}
             role="menu"
           >
             <div className="px-2 py-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
-              {lang === 'id' ? 'MS Office & OpenData' : 'MS Office & OpenData'}
+              {lang === 'id' ? 'Laporan & Aplikasi Offline' : 'Reports & Offline App'}
+            </div>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setExportMenu(null);
+                handlePdfExport();
+              }}
+              className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs font-medium text-slate-800 transition-colors hover:bg-amber-50 hover:text-amber-950"
+            >
+              <FileText className="h-3.5 w-3.5 text-amber-700" />
+              <span className="flex-1">{dict.pdfReport}</span>
+              <span className="font-mono text-[10px] text-slate-400">.pdf</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setExportMenu(null);
+                handleOfflineHtmlExport();
+              }}
+              className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs font-medium text-slate-800 transition-colors hover:bg-sky-50 hover:text-sky-950"
+            >
+              <Download className="h-3.5 w-3.5 text-sky-700" />
+              <span className="flex-1">{dict.exportHtml}</span>
+              <span className="font-mono text-[10px] text-slate-400">.html</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setExportMenu(null);
+                handleSnapshot();
+              }}
+              className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs font-medium text-slate-800 transition-colors hover:bg-slate-100"
+            >
+              <Camera className="h-3.5 w-3.5 text-slate-600" />
+              <span className="flex-1">{dict.snapshot} 3D</span>
+              <span className="font-mono text-[10px] text-slate-400">.png</span>
+            </button>
+
+            <div className="my-1 border-t border-slate-100" />
+            <div className="px-2 py-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+              MS Office &amp; OpenData
             </div>
             {OFFICE_FORMATS.map((item) => (
               <button
@@ -976,7 +1160,10 @@ export default function App() {
                 onClick={() => handleOfficeExport(item.fmt)}
                 className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-xs text-slate-700 transition-colors hover:bg-emerald-50 hover:text-emerald-900"
               >
-                <span className="font-medium">{item.label}</span>
+                <span className="inline-flex items-center gap-2 font-medium">
+                  <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" />
+                  {item.label}
+                </span>
                 <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600">
                   {item.ext}
                 </span>
@@ -988,6 +1175,22 @@ export default function App() {
           </div>
         </>
       )}
+
+      {/* Quick Jump Command Modal / Mobile Bottom Sheet */}
+      <QuickNavModal
+        open={quickNavOpen}
+        lang={lang}
+        activeTab={activeTab}
+        modelLabel={`${params.seriesModelId ?? 'XF-250'} (${params.seriesCells ?? 1} ${lang === 'id' ? 'Sel' : 'Cell'}) · Q ${(results.heatDutyKw / 1000).toFixed(2)} MW`}
+        officeFormats={OFFICE_FORMATS}
+        onClose={() => setQuickNavOpen(false)}
+        onSelectTab={handleSelectTab}
+        onChangeLang={setLang}
+        onPdfExport={handlePdfExport}
+        onHtmlExport={handleOfflineHtmlExport}
+        onSnapshot={handleSnapshot}
+        onOfficeExport={handleOfficeExport}
+      />
 
       {/* Toast Notification */}
       {toastMsg && (

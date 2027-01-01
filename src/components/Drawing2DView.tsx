@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { TOWER_PARTS, getPartById } from '../data/parts';
 import { getPartDrawingSpec } from '../data/partDrawingSpecs';
-import type { Lang, SimParams, SimResults } from '../types/engineering';
+import type { DesignRevisionEntry, Lang, SimParams, SimResults } from '../types/engineering';
 import { Part3DPreview, type Part3DPreviewHandle } from './Part3DPreview';
 import { PartDetailDrawingSvg } from './PartDetailDrawingSvg';
 import {
@@ -27,12 +27,32 @@ interface Drawing2DViewProps {
   params: SimParams;
   results: SimResults;
   initialPartId?: string | null;
+  revisionLog?: DesignRevisionEntry[];
+  onResetDesign?: () => void;
 }
 
-export function Drawing2DView({ lang, params, results, initialPartId }: Drawing2DViewProps) {
+export function Drawing2DView({
+  lang,
+  params,
+  results,
+  initialPartId,
+  revisionLog = [],
+  onResetDesign,
+}: Drawing2DViewProps) {
   const isId = lang === 'id';
   const gaSvgRef = useRef<SVGSVGElement | null>(null);
   const part3dRef = useRef<Part3DPreviewHandle | null>(null);
+
+  const latestRev = revisionLog.length > 0 ? revisionLog[revisionLog.length - 1] : null;
+  const revCode = latestRev ? latestRev.revCode : 'REV A';
+  const revSourceTag = latestRev
+    ? latestRev.source === 'solver'
+      ? 'SOLVER SYNCED'
+      : latestRev.source === 'calculator'
+        ? 'CALC SYNCED'
+        : 'MODIFIED'
+    : 'AS-BUILT 3D SYNCED';
+  const revStamp = `${revCode} · ${revSourceTag}`;
 
   // 'ga' = Sheet 00 General Assembly, otherwise part.id = Sheet 01..26
   const [selectedSheet, setSelectedSheet] = useState<string>(initialPartId || 'ga');
@@ -69,7 +89,7 @@ export function Drawing2DView({ lang, params, results, initialPartId }: Drawing2
     );
   }, [search]);
 
-  const totalH = (params.towerHeight + 2.6).toFixed(2);
+  const totalH = (params.towerHeight + Math.max(0.95, params.fanDiameter * 0.72)).toFixed(2);
   const topBom = TOWER_PARTS.slice(0, 12);
 
   const activePart = selectedSheet === 'ga' ? undefined : getPartById(selectedSheet);
@@ -131,7 +151,7 @@ export function Drawing2DView({ lang, params, results, initialPartId }: Drawing2
 
   const handleExportSinglePdf = async () => {
     if (selectedSheet === 'ga') {
-      await exportGaSheet00Pdf(lang, params, results);
+      await exportGaSheet00Pdf(lang, params, results, { revCode, revStamp });
       return;
     }
     if (!activePart) return;
@@ -144,9 +164,15 @@ export function Drawing2DView({ lang, params, results, initialPartId }: Drawing2
     setBookProgress(`0 / ${total}`);
     window.setTimeout(async () => {
       try {
-        await exportAllPartSheetsPdfBook(lang, params, results, (cur, tot) => {
-          setBookProgress(`${cur} / ${tot}`);
-        });
+        await exportAllPartSheetsPdfBook(
+          lang,
+          params,
+          results,
+          (cur, tot) => {
+            setBookProgress(`${cur} / ${tot}`);
+          },
+          { revCode, revStamp },
+        );
       } finally {
         setBookProgress(null);
       }
@@ -871,7 +897,7 @@ export function Drawing2DView({ lang, params, results, initialPartId }: Drawing2
                       <text x="16" y="29" fontSize="14.5" fontWeight="800" fill="#0f172a">CoolWorks {modelId}</text>
                       <text x="16" y="49" fontSize="9.5" fontWeight="600" fill="#0369a1">GENERAL ASSEMBLY DRAWING</text>
                       <text x="16" y="68" fontSize="8" fill="#475569">Crossflow Knockdown FRP Cooling Tower</text>
-                      <text x="16" y="84" fontSize="7.4" fontFamily="monospace" fill="#64748b">REV A · AS-BUILT 3D SYNCED</text>
+                      <text x="16" y="84" fontSize="7.4" fontFamily="monospace" fill="#64748b">{revStamp}</text>
 
                       {/* Col 2: Drawing Number & Standard */}
                       <text x="298" y="18" fontSize="6.8" fill="#64748b">DRAWING NO.</text>
@@ -923,6 +949,73 @@ export function Drawing2DView({ lang, params, results, initialPartId }: Drawing2
                   </svg>
                 );
               })()}
+
+              {/* Compact Printable Revision History Table (ISO 7200 companion) */}
+              <div className="mt-3 overflow-hidden rounded-md border border-slate-300 bg-white">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3 py-1.5">
+                  <div className="text-[11px] font-bold tracking-wide text-slate-900 uppercase">
+                    {isId ? 'Riwayat Revisi Gambar & Spesifikasi' : 'Drawing & Spec Revision History'}
+                    <span className="ml-2 font-mono text-[10.5px] font-semibold text-sky-700">
+                      {revCode}
+                    </span>
+                  </div>
+                  {revisionLog.length > 0 && onResetDesign && (
+                    <button
+                      type="button"
+                      onClick={onResetDesign}
+                      className="no-print inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-0.5 text-[10.5px] font-semibold text-slate-700 hover:bg-slate-100"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      {isId ? 'Reset ke REV A' : 'Reset to REV A'}
+                    </button>
+                  )}
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[680px] border-collapse text-left text-[11px]">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-100/70 text-slate-600">
+                        <th className="px-3 py-1.5 font-semibold">REV</th>
+                        <th className="px-3 py-1.5 font-semibold">{isId ? 'Tanggal (UTC)' : 'Date (UTC)'}</th>
+                        <th className="px-3 py-1.5 font-semibold">Model</th>
+                        <th className="px-3 py-1.5 font-semibold">{isId ? 'Sumber' : 'Source'}</th>
+                        <th className="px-3 py-1.5 font-semibold">{isId ? 'Deskripsi Perubahan' : 'Change Summary'}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      <tr className="text-slate-600">
+                        <td className="px-3 py-1.5 font-mono font-bold text-slate-800">REV A</td>
+                        <td className="px-3 py-1.5 font-mono text-[10.5px]">Baseline</td>
+                        <td className="px-3 py-1.5 font-mono">{params.seriesModelId ?? 'XF-250'}</td>
+                        <td className="px-3 py-1.5">{isId ? 'Katalog Standar' : 'Catalog Baseline'}</td>
+                        <td className="px-3 py-1.5">
+                          {isId
+                            ? 'Rilis gambar kerja awal General Assembly & 26 lembar detail komponen.'
+                            : 'Initial General Assembly & 26 component detail drawing release.'}
+                        </td>
+                      </tr>
+                      {revisionLog.map((rev) => (
+                        <tr key={rev.id} className="hover:bg-sky-50/40">
+                          <td className="px-3 py-1.5 font-mono font-bold text-sky-700">{rev.revCode}</td>
+                          <td className="px-3 py-1.5 font-mono text-[10.5px] text-slate-600">{rev.timestamp}</td>
+                          <td className="px-3 py-1.5 font-mono text-slate-800">{rev.modelId}</td>
+                          <td className="px-3 py-1.5 font-medium text-slate-700">
+                            {rev.source === 'solver'
+                              ? 'Recursive Solver'
+                              : rev.source === 'calculator'
+                                ? isId ? 'Kalkulator Rumus' : 'Formula Calc'
+                                : 'Manual'}
+                          </td>
+                          <td className="px-3 py-1.5 text-slate-800">
+                            {rev.changes
+                              .map((c) => `${isId ? c.labelId : c.labelEn}: ${c.before} → ${c.after}`)
+                              .join(' · ')}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
             </div>
           ) : activePart && activeSpec ? (
             <div className="mx-auto max-w-[1200px] overflow-x-auto rounded-lg border border-slate-300 bg-white p-2 shadow-sm">
